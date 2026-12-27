@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>دفتر الدرجات</title>
+<style>body{font-family:system-ui;max-width:720px;margin:auto;padding:12px}input,select,textarea,button{font:inherit;padding:8px;margin:4px 0;box-sizing:border-box}input,textarea{width:100%}button{cursor:pointer}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:2px;text-align:center}td input{width:48px}.card{border:1px solid #999;border-radius:10px;padding:10px;margin:10px 0}#msg{color:#b00}</style></head>
+<body><h2>دفتر الدرجات</h2><div id="msg" role="status"></div><div id="app">جاري التحميل…</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script>
+const sb=supabase.createClient("https://diuytrdobrxfqqlfpdhf.supabase.co","sb_publishable_mPQgq4ym-OTHN6cglJVnVA_XGOvi0GC");
+const $=id=>document.getElementById(id),app=$("app");
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const say=t=>$("msg").textContent=t||"";
+const authId=new URLSearchParams(location.search).get("authorization_id");
+const must=r=>{if(r.error){say(r.error.message);throw r.error}return r.data};
+
+function login(){
+  app.innerHTML=`<div class="card"><input id="em" type="email" placeholder="الإيميل"><input id="pw" type="password" placeholder="كلمة السر (6 حروف على الأقل)"><button id="in">دخول</button> <button id="up">حساب جديد</button></div>`;
+  $("in").onclick=async()=>{say("");must(await sb.auth.signInWithPassword({email:$("em").value,password:$("pw").value}));start()};
+  $("up").onclick=async()=>{const d=must(await sb.auth.signUp({email:$("em").value,password:$("pw").value,options:{emailRedirectTo:location.href}}));d.session?start():say("افتح الإيميل وأكد الحساب، وبعدين ادخل.")};
+}
+
+async function consent(){
+  const d=must(await sb.auth.oauth.getAuthorizationDetails(authId));
+  if(d.redirect_url&&!d.client){location.href=d.redirect_url;return}
+  app.innerHTML=`<div class="card"><p><b>${esc(d.client.name)}</b> عاوز يتربط بحسابك. هيقدر يقرا ويعدّل بيانات فصولك.</p><p><small>هيرجعك على: ${esc(d.redirect_uri||d.redirect_url)}</small></p><button id="ok">موافق</button> <button id="no">رفض</button></div>`;
+  const done=async f=>{const r=must(await sb.auth.oauth[f](authId));location.href=r.redirect_url};
+  $("ok").onclick=()=>done("approveAuthorization");$("no").onclick=()=>done("denyAuthorization");
+}
+
+async function home(){
+  const classes=must(await sb.from("classes").select("id,stage,class_no,students(id,name)"));
+  const drafts=must(await sb.from("drafts").select("*").eq("status","pending").order("created_at"));
+  const cname=id=>{const c=classes.find(x=>x.id===id);return c?`${c.stage} - فصل ${c.class_no}`:""};
+  const sname={};classes.forEach(c=>c.students.forEach(s=>sname[s.id]=s.name));
+  app.innerHTML=`<button id="out">خروج</button> <button id="re">تحديث</button>
+  <h3>مسودات مستنية التأكيد (${drafts.length})</h3>${drafts.map(d=>`<div class="card" data-d="${d.id}"><b>${esc(cname(d.class_id))}</b><div style="overflow:auto"><table><tr><th>الطالب</th><th>أسبوع</th><th>تقييم</th><th>واجب</th><th>سلوك</th><th>ملاحظة</th></tr>${d.payload.map((r,i)=>`<tr><td>${esc(sname[r.student_id])}</td><td>${esc(r.week)}</td>${["quiz","homework","behavior"].map(k=>`<td><input data-i="${i}" data-k="${k}" value="${esc(r[k])}"></td>`).join("")}<td>${esc(r.note)}</td></tr>`).join("")}</table></div><button data-a="save">تأكيد الحفظ</button> <button data-a="rejected">رفض</button></div>`).join("")||"<p>مفيش</p>"}
+  <h3>الفصول</h3>${classes.map(c=>`<div class="card">${esc(cname(c.id))}: ${c.students.length} طالب</div>`).join("")}
+  <div class="card"><b>إضافة فصل</b><input id="st" placeholder="الصف (مثلا: الأول الإعدادي)"><input id="cn" placeholder="رقم الفصل"><textarea id="nm" rows="5" placeholder="اسم كل طالب في سطر"></textarea><button id="add">إضافة</button></div>`;
+  $("out").onclick=async()=>{await sb.auth.signOut();login()};$("re").onclick=home;
+  $("add").onclick=async()=>{
+    const names=[...new Set($("nm").value.split("\n").map(x=>x.trim()).filter(Boolean))];
+    if(!$("st").value.trim()||!$("cn").value.trim()||!names.length)return say("اكتب الصف والفصل والأسماء");
+    const c=must(await sb.from("classes").insert({stage:$("st").value.trim(),class_no:$("cn").value.trim()}).select().single());
+    must(await sb.from("students").insert(names.map(name=>({class_id:c.id,name}))));say("");home();
+  };
+  app.querySelectorAll("[data-a]").forEach(b=>b.onclick=async()=>{
+    const card=b.closest("[data-d]"),d=drafts.find(x=>x.id===card.dataset.d);
+    if(b.dataset.a==="save"){
+      card.querySelectorAll("input").forEach(e=>d.payload[e.dataset.i][e.dataset.k]=e.value.trim());
+      const rows={};
+      d.payload.forEach(r=>{const key=r.student_id+"|"+r.week;const o=rows[key]??={student_id:r.student_id,week:r.week};for(const k of["quiz","homework","behavior"])if(r[k]!=="")o[k]=r[k]});
+      // صف صف علشان الخانة الفاضية ما تمسحش درجة محفوظة
+      for(const o of Object.values(rows))must(await sb.from("grades").upsert(o,{onConflict:"student_id,week"}));
+    }
+    must(await sb.from("drafts").update({status:b.dataset.a==="save"?"saved":"rejected"}).eq("id",d.id));home();
+  });
+}
+
+async function start(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return login();
+  authId?consent():home();
+}
+start();
+</script></body></html>
