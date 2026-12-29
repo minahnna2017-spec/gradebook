@@ -1646,10 +1646,17 @@ document.getElementById("cdr").onclick=async()=>{
   const list=ok(await sb.from("drafts").select("*").eq("status","pending").order("created_at"));
   if(!list.length){panel.textContent="مفيش مسودات";return}
   const d=list[0],names=["تقييم","واجب","سلوك"];
-  panel.innerHTML=`<div class="card" style="overflow:auto;max-height:60vh"><b>راجع (${list.length} مسودة)</b><table><tr><th>الطالب</th><th>أسبوع</th>${names.map(n=>`<th>${n}</th>`).join("")}<th>ملاحظة</th></tr>${d.payload.map((r,i)=>`<tr><td>${esc(S[r.student_id]?.name||"غير موجود")}</td><td>${Number(r.week)}</td>${["quiz","homework","behavior"].map((k,n)=>`<td><input data-r="${i}" data-c="${n}" value="${esc(r[k]??"")}" style="width:48px" aria-label="${names[n]}"></td>`).join("")}<td>${esc(r.note||"")}</td></tr>`).join("")}</table><button id="cy">تأكيد الحفظ</button> <button id="cn">رفض</button></div>`;
+  panel.innerHTML=`<div class="card" style="overflow:auto;max-height:60vh"><b>راجع (${list.length} مسودة)</b><table><tr><th>الطالب</th><th>أسبوع</th>${names.map(n=>`<th>${n}</th>`).join("")}<th>ملاحظة</th></tr>${d.payload.map((r,i)=>`<tr><td>${esc(S[r.student_id]?.name||r.name||"غير موجود")}${r.student_id?"":` <small>(جديد - ${esc(G[r.stage])} / ${esc(r.class_no)})</small>`}</td><td>${Number(r.week)}</td>${["quiz","homework","behavior"].map((k,n)=>`<td><input data-r="${i}" data-c="${n}" value="${esc(r[k]??"")}" style="width:48px" aria-label="${names[n]}"></td>`).join("")}<td>${esc(r.note||"")}</td></tr>`).join("")}</table><button id="cy">تأكيد الحفظ</button> <button id="cn">رفض</button></div>`;
   const close=async st=>{ok(await sb.from("drafts").update({status:st}).eq("id",d.id));panel.textContent=st=="saved"?"✓ اتحفظ":"اترفضت"};
   document.getElementById("cn").onclick=()=>close("rejected");
   document.getElementById("cy").onclick=async()=>{
+    for(const r of d.payload){
+      if(r.student_id||!r.name)continue;
+      const name=r.name.trim(),cl2=String(r.class_no);
+      let id=Object.keys(S).find(i=>stOf(S[i])==r.stage&&clOf(S[i])==cl2&&S[i].name===name);
+      if(!id){id="n"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);S[id]={name,st:r.stage,cl:cl2,v:2,g:{}};save(id)}
+      r.student_id=id;
+    }
     for(const e of panel.querySelectorAll("input[data-r]")){
       const r=d.payload[e.dataset.r],c=+e.dataset.c,t=e.value.trim(),v=t=="غ"||t=="-"?t:Number(t);
       const m=monthOf(r.week),s=S[r.student_id];
